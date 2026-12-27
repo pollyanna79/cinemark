@@ -10,10 +10,21 @@ app.use(cors());
 app.use(express.json());
 
 const db = new Pool({
-  connectionString: process.env.DATABASE_URL
+  connectionString: process.env.DATABASE_URL,
+  connectionTimeoutMillis: 10000
 });
 
 const gerarNumeroPedido = () => `CINE${crypto.randomInt(1000, 10000)}`;
+
+app.get('/health', async (req, res) => {
+  try {
+    await db.query('SELECT 1');
+    res.json({ status: 'ok', database: 'connected' });
+  } catch (err) {
+    console.error('Verificação da conexão PostgreSQL falhou:', err);
+    res.status(503).json({ status: 'error', database: 'unavailable' });
+  }
+});
 
 db.query('SELECT 1')
   .then(() => console.log('Conexão com o Neon (PostgreSQL) estabelecida com sucesso!'))
