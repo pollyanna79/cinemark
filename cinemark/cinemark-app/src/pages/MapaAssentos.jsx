@@ -26,6 +26,8 @@ export default function MapaAssentos() {
   const [cartaoCvc, setCartaoCvc] = useState('');
   const dataAgendamentoRef = useRef(null);
   const [assentos, setAssentos] = useState([]);
+  const [assentosCarregados, setAssentosCarregados] = useState(false);
+  const [erroAssentos, setErroAssentos] = useState('');
   const [selectedSeats, setSelectedSeats] = useState([]);
   const [nome, setNome] = useState('');
   const [email, setEmail] = useState('');
@@ -65,12 +67,27 @@ export default function MapaAssentos() {
 
   useEffect(() => {
     if (!sessao) return;
+    let ativo = true;
+
     api.get(`/assentos/sala/${sessao.sala_id}?sessao_id=${sessao.sessao_id}`)
-      .then((res) => setAssentos(res.data))
+      .then((res) => {
+        if (ativo) {
+          setAssentos(res.data);
+          setErroAssentos('');
+          setAssentosCarregados(true);
+        }
+      })
       .catch((err) => {
         console.error(err);
-        setErro('Não foi possível carregar os assentos. Tente novamente mais tarde.');
+        if (ativo) {
+          setErroAssentos('Não foi possível carregar os assentos. Tente novamente mais tarde.');
+          setAssentosCarregados(true);
+        }
       });
+
+    return () => {
+      ativo = false;
+    };
   }, [sessao]);
 
   const fileirasAgrupadas = assentos.reduce((acc, assento) => {
@@ -259,8 +276,12 @@ const validarValidade = (validade) => {
         {mensagem && <div className="alert alert-success">{mensagem}</div>}
 
         <div className="cinema-room">
-          {Object.keys(fileirasAgrupadas).length === 0 ? (
+          {erroAssentos ? (
+            <p className="alert alert-danger" role="alert">{erroAssentos}</p>
+          ) : !assentosCarregados ? (
             <p>Carregando assentos...</p>
+          ) : Object.keys(fileirasAgrupadas).length === 0 ? (
+            <p>Não há assentos cadastrados para esta sala.</p>
           ) : (
             Object.keys(fileirasAgrupadas).map((letra) => (
               <div key={letra} className="row">

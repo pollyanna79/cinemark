@@ -20,8 +20,14 @@
 
 The frontend calls `/api` on the same domain. For local development, the Vite server proxies `/api` to the Express API on port 3000.
 
+## Updating the database schema
+
+Before deploying the seat scheduling API, run `migrations/20261227_add_seat_scheduling_columns.sql` in the Neon SQL Editor. It adds the appointment columns used when loading seats and confirming reservations, and initializes existing tickets from their session date and time.
+
+To allow the same seat to be booked for different appointment times, also run `migrations/20261027_allow_seat_rebooking.sql` if it has not already been applied.
+
 ## Verifying the deployed API
 
 Open `/api/health` on the deployed site. A healthy response is `{"status":"ok","database":"connected"}`. A `503` means the deployed API cannot connect to PostgreSQL; check that `DATABASE_URL` is saved for the Production environment in Vercel, then redeploy.
 
-Check `/api/filmes` for the film list. If it returns `500`, check the Vercel runtime logs for the PostgreSQL error. The local Neon connection and `/filmes` query can be tested with `npm run dev` in `cinemark-api`.
+Check `/api/assentos/sala/:id?sessao_id=:sessao_id` to verify seat loading. Check `/api/filmes` for the film list. If an endpoint returns `500`, check the Vercel runtime logs for the PostgreSQL error. The local Neon connection and `/filmes` query can be tested with `npm run dev` in `cinemark-api`.
