@@ -1,5 +1,7 @@
 # React + Vite
 
+The API is served by Vercel Functions in the same project. Set `DATABASE_URL` in the Vercel project's Environment Variables; do not expose it as a `VITE_` variable. The frontend calls `/api`, and local Vite development proxies `/api` to the Express server on port 3000.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:

@@ -9,19 +9,19 @@
    DATABASE_URL=postgresql://USER:PASSWORD@HOST/DBNAME?sslmode=require
    ```
 
-3. Keep `.env` private and configure `DATABASE_URL` in the **Vercel API project** for Production, Preview, and Development as needed.
-4. In the Vercel API project settings, set **Root Directory** to `cinemark-api`. Vercel detects the Express app from `server.js`.
-5. Install dependencies and start the API locally:
+3. Keep `.env` private and configure `DATABASE_URL` in the existing Vercel project for Production, Preview, and Development as needed. Do not prefix this secret with `VITE_`.
+4. The Vercel project can keep its current Root Directory, `cinemark/cinemark-app`. Vercel rewrites `/api/*` to one serverless function that runs the Express routes on the same domain.
+5. To run locally, install dependencies and start the API:
 
    ```sh
    npm install
    npm run dev
    ```
 
-The API uses PostgreSQL placeholders and the `pg` driver. Set `VITE_API_URL` in the frontend's Vercel project to the API deployment's base URL, without a trailing slash. The default in `cinemark-app/src/services/api.js` is `https://cinemark-beta.vercel.app`.
+The frontend calls `/api` on the same domain. For local development, the Vite server proxies `/api` to the Express API on port 3000.
 
 ## Verifying the deployed API
 
-Open `/health` on the deployed API. A healthy response is `{"status":"ok","database":"connected"}`. A `503` means the deployed API cannot connect to PostgreSQL; check that `DATABASE_URL` is saved for the Production environment in Vercel, then redeploy the API.
+Open `/api/health` on the deployed site. A healthy response is `{"status":"ok","database":"connected"}`. A `503` means the deployed API cannot connect to PostgreSQL; check that `DATABASE_URL` is saved for the Production environment in Vercel, then redeploy.
 
-If `/health` and `/filmes` both return `404`, verify that the Vercel API project's Root Directory is `cinemark-api` and redeploy. If `/health` succeeds but `/filmes` returns `500`, check the API runtime logs in Vercel for the PostgreSQL error. The local Neon connection and `/filmes` query can be tested with `npm run dev`.
+Check `/api/filmes` for the film list. If it returns `500`, check the Vercel runtime logs for the PostgreSQL error. The local Neon connection and `/filmes` query can be tested with `npm run dev` in `cinemark-api`.
