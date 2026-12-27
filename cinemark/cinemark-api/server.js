@@ -1,6 +1,6 @@
 require('dotenv').config();
 const express = require('express');
-const mysql = require('mysql2');
+const { Pool } = require('pg');
 const cors = require('cors');
 const crypto = require('node:crypto');
 
@@ -9,15 +9,8 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-const db = mysql.createPool({
-  host: process.env.DB_HOST,
-  user: process.env.DB_USER,
-  password: process.env.DB_PASS,
-  database: process.env.DB_NAME,
-  port: process.env.DB_PORT || 38601,
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0,
+const db = new Pool({
+  connectionString: process.env.DATABASE_URL,
   ssl: {
     rejectUnauthorized: false
   }
@@ -28,15 +21,12 @@ const db = mysql.createPool({
 const gerarNumeroPedido = () => `CINE${crypto.randomInt(1000, 10000)}`;
 
 // Teste de conexão imediato
-db.getConnection((err, connection) => {
-  if (err) {
-    console.error('❌ Erro de conexão no MySQL:', err.message);
-    console.log('Verifique se sua senha no .env está correta!');
-  } else {
-    console.log('✅ Conexão com o MySQL estabelecida com sucesso!');
-    connection.release();
-  }
-});
+db.query('SELECT 1')
+  .then(() => console.log('✅ Conexão com o Neon (PostgreSQL) estabelecida com sucesso!'))
+  .catch((err) => {
+    console.error('❌ Erro de conexão no PostgreSQL:', err.message);
+    console.log('Verifique DATABASE_URL no .env / ambiente!');
+  });
 
 // Rota para listar todos os filmes com a primeira sessão disponível
 app.get('/filmes', (req, res) => {
