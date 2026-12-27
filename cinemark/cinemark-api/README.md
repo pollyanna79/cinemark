@@ -22,10 +22,12 @@ The frontend calls `/api` on the same domain. For local development, the Vite se
 
 ## Sessions and reservations
 
-The API uses the existing Neon schema: `sessoes.dia` and `sessoes.horario_inicio` define each showtime, while `ingressos` stores the reserved seats. No schema migration is required. Future showtimes appear first, but past showtimes also allow booking of seats that are still available. The API serializes reservations for the same film, date, and time and returns a conflict if any selected seat was already reserved.
+Each film's `filmes.estreia` defines the booking window: customers can choose a date from the premiere through 30 days afterward. The selected session supplies the room and time; that time is combined with the chosen date to identify reserved seats. The seat map refreshes availability every five seconds and keeps the selected date visible after booking. Sessions are listed even when their scheduled date has passed, and seats can still be booked for any date inside the premiere window if they are available.
+
+The Neon schema must include `ingressos.agenda` and `registro_clientes.dia_agendamento`, with the unique index `uc_sessao_assento_agenda` on `(sessao_id, assento_id, agenda)`. The existing migrations in `cinemark-api/migrations` define these changes and backfill existing tickets. Apply `20261227_add_seat_scheduling_columns.sql` before `20261027_allow_seat_rebooking.sql` because the latter depends on the new `agenda` column. Reservations are serialized for the same film, date, and time; an already reserved seat returns a conflict.
 
 ## Verifying the deployed API
 
 Open `/api/health` on the deployed site. A healthy response is `{"status":"ok","database":"connected"}`. A `503` means the deployed API cannot connect to PostgreSQL; check that `DATABASE_URL` is saved for the Production environment in Vercel, then redeploy.
 
-Check `/api/filmes` for the film list, `/api/filmes/:id/sessoes` for the available showtimes, and `/api/assentos/sala/:id?sessao_id=:sessao_id` for seat availability. If an endpoint returns `500`, check the Vercel runtime logs for the PostgreSQL error. The local Neon connection and `/filmes` query can be tested with `npm run dev` in `cinemark-api`.
+Check `/api/filmes` for the film list, `/api/filmes/:id/sessoes` for the sessions and booking-window dates, and `/api/assentos/sala/:id?sessao_id=:sessao_id&dia_agendamento=YYYY-MM-DD` for seat availability on a chosen date. Once the 30-day window has ended, booking returns `410` with `Data de estreia esgotada.` If an endpoint returns `500`, check the Vercel runtime logs for the PostgreSQL error. The local Neon connection and `/filmes` query can be tested with `npm run dev` in `cinemark-app`.

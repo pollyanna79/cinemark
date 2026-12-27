@@ -14,6 +14,20 @@ function formatarDataSessao(data) {
   return `${dia}/${mes}/${ano}`;
 }
 
+function obterDataPadraoAgendamento(sessao) {
+  const { data_estreia: estreia, data_maxima_agendamento: limite, data_hoje: hoje } = sessao;
+  if (!estreia || !limite || !hoje) return '';
+  if (hoje < estreia) return estreia;
+  return hoje > limite ? limite : hoje;
+}
+
+function janelaAgendamentoEsgotada(sessao) {
+  return Boolean(
+    sessao?.data_maxima_agendamento &&
+    sessao?.data_hoje > sessao.data_maxima_agendamento
+  );
+}
+
 
 export default function MapaAssentos() {
   const { id } = useParams();
@@ -28,6 +42,7 @@ export default function MapaAssentos() {
   const [selectedSeats, setSelectedSeats] = useState([]);
   const [nome, setNome] = useState('');
   const [email, setEmail] = useState('');
+  const [dataAgendamento, setDataAgendamento] = useState('');
   const [meioPagamento, setMeioPagamento] = useState('cartão');
   const [mensagem, setMensagem] = useState('');
   const [erro, setErro] = useState('');
@@ -68,6 +83,7 @@ export default function MapaAssentos() {
         }
 
         setSessao(res.data[0]);
+        setDataAgendamento(obterDataPadraoAgendamento(res.data[0]));
         setAssentos([]);
         setAssentosCarregados(false);
         setErroAssentos('');
@@ -80,6 +96,7 @@ export default function MapaAssentos() {
         console.error(err);
         if (ativo) {
           setSessao(null);
+          setDataAgendamento('');
           setSessoes([]);
           setAssentos([]);
           setAssentosCarregados(true);
@@ -99,30 +116,49 @@ export default function MapaAssentos() {
   }, [id]);
 
   useEffect(() => {
-    if (!sessao) return;
+    if (!sessao || !dataAgendamento) return;
 
     let ativo = true;
+    let timeoutId;
 
-    api.get(`/assentos/sala/${sessao.sala_id}?sessao_id=${sessao.sessao_id}`)
-      .then((res) => {
+    const carregarAssentos = async () => {
+      try {
+        const response = await api.get(`/assentos/sala/${sessao.sala_id}`, {
+          params: {
+            sessao_id: sessao.sessao_id,
+            dia_agendamento: dataAgendamento,
+          },
+        });
         if (ativo) {
-          setAssentos(res.data);
+          setAssentos(response.data);
+          setSelectedSeats((selecionados) =>
+            selecionados.filter((id) =>
+              response.data.some((assento) =>
+                assento.id === id && assento.status_visual === 'disponivel'
+              )
+            )
+          );
           setErroAssentos('');
           setAssentosCarregados(true);
         }
-      })
-      .catch((err) => {
+      } catch (err) {
         console.error(err);
         if (ativo) {
           setErroAssentos('Não foi possível carregar os assentos. Tente novamente mais tarde.');
           setAssentosCarregados(true);
         }
-      });
+      }
+
+      if (ativo) timeoutId = window.setTimeout(carregarAssentos, 5000);
+    };
+
+    carregarAssentos();
 
     return () => {
       ativo = false;
+      window.clearTimeout(timeoutId);
     };
-  }, [sessao]);
+  }, [sessao, dataAgendamento]);
 
   const handleSessionChange = (event) => {
     const sessaoSelecionada = sessoes.find(
@@ -135,6 +171,24 @@ export default function MapaAssentos() {
     setErroAssentos('');
     setSelectedSeats([]);
     setSalaNome(sessaoSelecionada.sala_nome || `Sala ${sessaoSelecionada.sala_id}`);
+  };
+
+  const handleAppointmentDateChange = (event) => {
+    const data = event.target.value;
+    if (data > sessao.data_maxima_agendamento) {
+      setErro('Data de estreia esgotada.');
+      return;
+    }
+    if (data && data < sessao.data_estreia) {
+      setErro(`Escolha uma data a partir da estreia: ${formatarDataSessao(sessao.data_estreia)}.`);
+      return;
+    }
+    setDataAgendamento(data);
+    setAssentos([]);
+    setAssentosCarregados(false);
+    setErroAssentos('');
+    setSelectedSeats([]);
+    setErro('');
   };
 
   const fileirasAgrupadas = assentos.reduce((acc, assento) => {
@@ -204,8 +258,16 @@ const validarValidade = (validade) => {
     setErro('Selecione pelo menos um assento no mapa antes de confirmar.');
     return;
   }
+  if (!dataAgendamento) {
+    setErro('Escolha o dia do agendamento.');
+    return;
+  }
   if (!sessao) {
     setErro('Selecione uma sessão disponível.');
+    return;
+  }
+  if (janelaAgendamentoEsgotada(sessao)) {
+    setErro('Data de estreia esgotada.');
     return;
   }
 
@@ -241,6 +303,7 @@ const validarValidade = (validade) => {
       dados_pagamento: meioPagamento === 'cartão'
         ? cartaoNumero.replace(/\D/g, '').slice(-4)
         : CODIGO_PIX,
+      dia_agendamento: dataAgendamento,
       sessao_id: sessao.sessao_id,
       sala_id: sessao.sala_id,
       assento_ids: selectedSeats,
@@ -303,6 +366,10 @@ const validarValidade = (validade) => {
         <div className="cinema-room">
           {!sessoesCarregadas ? (
             <p>Carregando sessões...</p>
+          ) : janelaAgendamentoEsgotada(sessao) ? (
+            <p className="alert alert-danger" role="alert">Data de estreia esgotada.</p>
+          ) : !dataAgendamento ? (
+            <p>Escolha uma data de agendamento para carregar os assentos.</p>
           ) : erroAssentos ? (
             <p className="alert alert-danger" role="alert">{erroAssentos}</p>
           ) : !assentosCarregados ? (
@@ -316,15 +383,19 @@ const validarValidade = (validade) => {
                 <div className="row-seats">
                   {fileirasAgrupadas[letra].map((assento) => {
                     const isSelected = selectedSeats.includes(assento.id);
+                    const assentoIndisponivel =
+                      assento.status_visual === 'ocupado' || janelaAgendamentoEsgotada(sessao);
                     return (
                       <button
                         key={assento.id}
                         type="button"
                         className={`seat ${assento.status_visual} ${isSelected ? 'selected' : ''}`}
-                        disabled={assento.status_visual === 'ocupado'}
+                        disabled={assentoIndisponivel}
                         onClick={() => handleSeatSelect(assento)}
                         title={
-                          assento.status_visual === 'ocupado'
+                          janelaAgendamentoEsgotada(sessao)
+                            ? 'Data de estreia esgotada'
+                            : assento.status_visual === 'ocupado'
                             ? 'Assento reservado'
                             : `Assento ${assento.fileira}${assento.numero}`
                         }
@@ -370,9 +441,9 @@ const validarValidade = (validade) => {
   </div>
 
   <fieldset className="schedule-panel">
-    <legend>Escolha a sessão cadastrada</legend>
+    <legend>Agendamento da sessão</legend>
     <label className="field-group">
-      <span>Sessão</span>
+      <span>Sala e horário</span>
       <select
         value={sessao?.sessao_id || ''}
         onChange={handleSessionChange}
@@ -382,16 +453,40 @@ const validarValidade = (validade) => {
         {!sessoes.length && <option value="">Nenhuma sessão futura disponível</option>}
         {sessoes.map((opcao) => (
           <option key={opcao.sessao_id} value={opcao.sessao_id}>
-            {formatarDataSessao(opcao.dia)} às {opcao.horario_inicio} — {opcao.sala_nome}
+            {opcao.sala_nome} às {opcao.horario_inicio}
           </option>
         ))}
       </select>
     </label>
+    {sessao && janelaAgendamentoEsgotada(sessao) ? (
+      <p className="alert alert-danger" role="alert">Data de estreia esgotada.</p>
+    ) : sessao ? (
+      <>
+        <p>
+          Escolha uma data entre {formatarDataSessao(sessao.data_estreia)} e{' '}
+          {formatarDataSessao(sessao.data_maxima_agendamento)}.
+        </p>
+        <label className="field-group">
+          <span>Dia do agendamento</span>
+          <input
+            className="schedule-date-input"
+            type="date"
+            value={dataAgendamento}
+            min={sessao.data_estreia}
+            max={sessao.data_maxima_agendamento}
+            onChange={handleAppointmentDateChange}
+            required
+          />
+        </label>
+      </>
+    ) : (
+      <p>{sessaoError || 'Carregando os dados da sessão...'}</p>
+    )}
     <p>
       {!sessoesCarregadas
         ? 'Carregando sessões...'
         : sessao
-          ? `Agendamento: ${formatarDataSessao(sessao.dia)} às ${sessao.horario_inicio}.`
+          ? `Agendamento: ${dataAgendamento ? `${formatarDataSessao(dataAgendamento)} às ${sessao.horario_inicio}.` : 'selecione o dia.'}`
           : sessaoError || 'Não há sessão futura disponível.'}
     </p>
   </fieldset>
@@ -511,7 +606,11 @@ const validarValidade = (validade) => {
   
   {erro && <div className="alert alert-danger" role="alert">{erro}</div>}
 
-  <button className="btn-submit" type="submit" disabled={loading || !sessao}>
+  <button
+    className="btn-submit"
+    type="submit"
+    disabled={loading || !sessao || !dataAgendamento || janelaAgendamentoEsgotada(sessao)}
+  >
     {loading ? 'Enviando reserva...' : 'Confirmar reserva'}
   </button>
 </form>

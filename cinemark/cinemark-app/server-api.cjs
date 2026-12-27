@@ -19,6 +19,37 @@ const parsePositiveInteger = (value) => {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 };
 
+const parseDateOnly = (value) => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [year, month, day] = value.split('-').map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return parsed.toISOString().slice(0, 10) === value ? value : null;
+};
+
+const addDaysToDate = (date, days) => {
+  const [year, month, day] = date.split('-').map(Number);
+  const result = new Date(Date.UTC(year, month - 1, day + days));
+  return result.toISOString().slice(0, 10);
+};
+
+const validarJanelaAgendamento = (diaAgendamento, dataEstreia, hoje, verificarExpiracao = true) => {
+  if (!dataEstreia) {
+    return { status: 400, message: 'A data de estreia deste filme não está cadastrada.' };
+  }
+
+  const ultimoDia = addDaysToDate(dataEstreia, 30);
+  if ((verificarExpiracao && hoje > ultimoDia) || diaAgendamento > ultimoDia) {
+    return { status: 410, message: 'Data de estreia esgotada.' };
+  }
+  if (diaAgendamento < dataEstreia) {
+    return {
+      status: 400,
+      message: `Escolha uma data entre ${dataEstreia} e ${ultimoDia}.`
+    };
+  }
+  return null;
+};
+
 const gerarSenhaDeReserva = () => {
   const salt = crypto.randomBytes(16).toString('hex');
   const password = crypto.randomBytes(32);
@@ -116,6 +147,8 @@ const sessoesPorFilmeQuery = `
       s.filme_id,
       f.titulo AS filme_titulo,
       TO_CHAR(f.estreia, 'YYYY-MM-DD') AS data_estreia,
+      TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD') AS data_hoje,
+      TO_CHAR(f.estreia + 30, 'YYYY-MM-DD') AS data_maxima_agendamento,
       COALESCE(f.preco, ${PRECO_INGRESSO}) AS preco,
       s.sala_id,
       sa.nome AS sala_nome,
@@ -165,8 +198,11 @@ app.get('/filmes/:id/sessao', async (req, res) => {
 app.get('/assentos/sala/:id', async (req, res) => {
   const salaId = parsePositiveInteger(req.params.id);
   const sessaoId = parsePositiveInteger(req.query.sessao_id);
-  if (!salaId || !sessaoId) {
-    return res.status(400).json({ error: 'Informe uma sala e uma sessão válidas.' });
+  const diaAgendamento = parseDateOnly(req.query.dia_agendamento);
+  if (!salaId || !sessaoId || !diaAgendamento) {
+    return res.status(400).json({
+      error: 'Informe uma sala, uma sessão e uma data de agendamento válidas.'
+    });
   }
 
   const query = `
@@ -179,8 +215,7 @@ app.get('/assentos/sala/:id', async (req, res) => {
           JOIN sessoes reservada ON reservada.id = i.sessao_id
           WHERE i.assento_id = a.id
             AND reservada.filme_id = atual.filme_id
-            AND reservada.dia = atual.dia
-            AND reservada.horario_inicio = atual.horario_inicio
+            AND i.agenda = $3::date + atual.horario_inicio
         ) THEN 'ocupado'
         ELSE 'disponivel'
       END AS status_visual
@@ -191,7 +226,29 @@ app.get('/assentos/sala/:id', async (req, res) => {
   `;
 
   try {
-    const { rows } = await db.query(query, [sessaoId, salaId]);
+    const sessionResult = await db.query(
+      `SELECT s.sala_id,
+              TO_CHAR(f.estreia, 'YYYY-MM-DD') AS data_estreia,
+              TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD') AS data_hoje
+       FROM sessoes s
+       JOIN filmes f ON f.id = s.filme_id
+       WHERE s.id = $1`,
+      [sessaoId]
+    );
+    if (sessionResult.rows.length === 0 ||
+        Number(sessionResult.rows[0].sala_id) !== salaId) {
+      return res.status(404).json({ error: 'Sessão não encontrada para esta sala.' });
+    }
+
+    const janelaError = validarJanelaAgendamento(
+      diaAgendamento,
+      sessionResult.rows[0].data_estreia,
+      sessionResult.rows[0].data_hoje,
+      false
+    );
+    if (janelaError) return res.status(janelaError.status).json({ error: janelaError.message });
+
+    const { rows } = await db.query(query, [sessaoId, salaId, diaAgendamento]);
     if (rows.length === 0) {
       const { rowCount } = await db.query(
         'SELECT 1 FROM sessoes WHERE id = $1 AND sala_id = $2',
@@ -214,24 +271,26 @@ app.post('/reservar', async (req, res) => {
     email,
     meio_pagamento,
     dados_pagamento,
+    dia_agendamento,
     sessao_id,
     sala_id,
     assento_ids
   } = req.body;
   const nomeCliente = typeof nome === 'string' ? nome.trim() : '';
   const emailCliente = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  const diaAgendamento = parseDateOnly(dia_agendamento);
   const sessaoId = parsePositiveInteger(sessao_id);
   const salaId = parsePositiveInteger(sala_id);
   const assentos = Array.isArray(assento_ids)
     ? assento_ids.map(parsePositiveInteger)
     : [];
 
-  if (nomeCliente.length < 3 || !emailCliente || !meio_pagamento ||
+  if (nomeCliente.length < 3 || !emailCliente || !meio_pagamento || !diaAgendamento ||
       !sessaoId || !salaId || assentos.length === 0 ||
       assentos.some((assentoId) => !assentoId) ||
       new Set(assentos).size !== assentos.length) {
     return res.status(400).json({
-      error: 'Informe nome, email, sessão, sala e assentos válidos, sem repetir assentos.'
+      error: 'Informe nome, email, data, sessão, sala e assentos válidos, sem repetir assentos.'
     });
   }
 
@@ -275,6 +334,8 @@ app.post('/reservar', async (req, res) => {
       `SELECT s.filme_id, s.sala_id,
               TO_CHAR(s.dia, 'YYYY-MM-DD') AS dia,
               TO_CHAR(s.horario_inicio, 'HH24:MI:SS') AS horario_inicio,
+              TO_CHAR(f.estreia, 'YYYY-MM-DD') AS data_estreia,
+              TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD') AS data_hoje,
               COALESCE(f.preco, $2) AS preco
        FROM sessoes s
        JOIN filmes f ON f.id = s.filme_id
@@ -295,7 +356,20 @@ app.post('/reservar', async (req, res) => {
       return res.status(400).json({ error: 'A sessão selecionada não pertence a esta sala.' });
     }
 
-    const chaveSessao = `${sessao.filme_id}|${sessao.dia}|${sessao.horario_inicio}`;
+    const janelaError = validarJanelaAgendamento(
+      diaAgendamento,
+      sessao.data_estreia,
+      sessao.data_hoje
+    );
+    if (janelaError) {
+      await client.query('ROLLBACK');
+      transactionStarted = false;
+      return res.status(janelaError.status).json({ error: janelaError.message });
+    }
+
+    const horarioAgendamento = sessao.horario_inicio;
+    const agenda = `${diaAgendamento} ${horarioAgendamento}`;
+    const chaveSessao = `${sessao.filme_id}|${agenda}`;
     await client.query(
       `SELECT pg_advisory_xact_lock(hashtext('cinemark-seat-reservation'), hashtext($1))`,
       [chaveSessao]
@@ -316,11 +390,10 @@ app.post('/reservar', async (req, res) => {
        FROM ingressos i
        JOIN sessoes reservada ON reservada.id = i.sessao_id
        WHERE reservada.filme_id = $1
-         AND reservada.dia = $2::date
-         AND reservada.horario_inicio = $3::time
-         AND i.assento_id = ANY($4::integer[])
+         AND i.agenda = $2::timestamp
+         AND i.assento_id = ANY($3::integer[])
        LIMIT 1`,
-      [sessao.filme_id, sessao.dia, sessao.horario_inicio, assentos]
+      [sessao.filme_id, agenda, assentos]
     );
 
     if (occupiedResult.rows.length > 0) {
@@ -342,8 +415,9 @@ app.post('/reservar', async (req, res) => {
 
     await client.query(
       `INSERT INTO registro_clientes
-       (id_cliente, nome, email, senha, meio_pagamento, dados_pagamento, codigo_s, pedido)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+       (id_cliente, nome, email, senha, meio_pagamento, dados_pagamento,
+        codigo_s, pedido, dia_agendamento)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       [
         clienteId,
         nomeCliente,
@@ -352,19 +426,20 @@ app.post('/reservar', async (req, res) => {
         meioPagamentoEscolhido,
         dadosPagamentoValor,
         '--',
-        numeroPedido
+        numeroPedido,
+        agenda
       ]
     );
 
     const ingressosResult = await client.query(
       `INSERT INTO ingressos
-       (id, sessao_id, assento_id, usuario_id, data_compra, status, id_cliente)
+       (id, sessao_id, assento_id, usuario_id, data_compra, status, id_cliente, agenda)
        SELECT
          nextval(pg_get_serial_sequence('public.ingressos', 'id')::regclass),
-         $1, assento_id, $2, CURRENT_TIMESTAMP, 'Reservado', $2
+         $1, assento_id, $2, CURRENT_TIMESTAMP, 'Reservado', $2, $4::timestamp
        FROM unnest($3::integer[]) AS selecionado(assento_id)
        RETURNING id, assento_id`,
-      [sessaoId, clienteId, assentos]
+      [sessaoId, clienteId, assentos, agenda]
     );
 
     await client.query('COMMIT');
@@ -374,8 +449,8 @@ app.post('/reservar', async (req, res) => {
       clienteId,
       assentos: ingressosResult.rows.map((ingresso) => ingresso.assento_id),
       codigo_pedido: numeroPedido,
-      dia: sessao.dia,
-      horario: sessao.horario_inicio.slice(0, 5),
+      dia: diaAgendamento,
+      horario: horarioAgendamento.slice(0, 5),
       valor_total: Number(sessao.preco) * assentos.length
     });
   } catch (err) {
@@ -419,8 +494,7 @@ app.get('/meus-pedidos', async (req, res) => {
       c.id_cliente AS cod,
       c.nome AS nome,
       c.pedido AS pedido,
-      TO_CHAR(s.dia, 'YYYY-MM-DD') || ' ' ||
-        TO_CHAR(s.horario_inicio, 'HH24:MI') AS dia_agendamento,
+      TO_CHAR(COALESCE(i.agenda, s.dia + s.horario_inicio), 'YYYY-MM-DD HH24:MI') AS dia_agendamento,
       i.data_compra AS data_compra,
       (
         SELECT COUNT(*) * COALESCE(f.preco, ${PRECO_INGRESSO})
