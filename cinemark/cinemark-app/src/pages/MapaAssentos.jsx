@@ -511,7 +511,7 @@ const validarValidade = (validade) => {
   
   {erro && <div className="alert alert-danger" role="alert">{erro}</div>}
 
-  <button className="btn-submit" type="submit" disabled={loading}>
+  <button className="btn-submit" type="submit" disabled={loading || !sessao}>
     {loading ? 'Enviando reserva...' : 'Confirmar reserva'}
   </button>
 </form>

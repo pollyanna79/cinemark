@@ -22,7 +22,7 @@ The frontend calls `/api` on the same domain. For local development, the Vite se
 
 ## Sessions and reservations
 
-The API uses the existing Neon schema: `sessoes.dia` and `sessoes.horario_inicio` define each showtime, while `ingressos` stores the reserved seats. No schema migration is required. Keep future showtimes in `sessoes`; past showtimes are not bookable. The API serializes reservations for the same film, date, and time and returns a conflict if any selected seat was already reserved.
+The API uses the existing Neon schema: `sessoes.dia` and `sessoes.horario_inicio` define each showtime, while `ingressos` stores the reserved seats. No schema migration is required. Future showtimes appear first, but past showtimes also allow booking of seats that are still available. The API serializes reservations for the same film, date, and time and returns a conflict if any selected seat was already reserved.
 
 ## Verifying the deployed API
 

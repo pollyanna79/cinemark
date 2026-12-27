@@ -56,13 +56,17 @@ app.get('/filmes', async (req, res) => {
       s.sala_id,
       sa.nome AS sala_nome,
       s.dia,
-      s.horario_inicio
+      s.horario_inicio,
+      s.dia + s.horario_inicio > CURRENT_TIMESTAMP AS sessao_disponivel
     FROM filmes f
     LEFT JOIN sessoes s ON s.id = (
       SELECT id FROM sessoes
       WHERE filme_id = f.id
-        AND dia + horario_inicio > CURRENT_TIMESTAMP
-      ORDER BY dia ASC, horario_inicio ASC
+      ORDER BY
+        CASE WHEN dia + horario_inicio > CURRENT_TIMESTAMP THEN 0 ELSE 1 END,
+        CASE WHEN dia + horario_inicio > CURRENT_TIMESTAMP THEN dia + horario_inicio END ASC,
+        CASE WHEN dia + horario_inicio <= CURRENT_TIMESTAMP THEN dia + horario_inicio END DESC,
+        id ASC
       LIMIT 1
     )
     LEFT JOIN salas sa ON sa.id = s.sala_id
@@ -89,7 +93,8 @@ app.get('/sessoes/:id', async (req, res) => {
       s.sala_id,
       sa.nome AS sala_nome,
       TO_CHAR(s.dia, 'YYYY-MM-DD') AS dia,
-      TO_CHAR(s.horario_inicio, 'HH24:MI') AS horario_inicio
+      TO_CHAR(s.horario_inicio, 'HH24:MI') AS horario_inicio,
+      s.dia + s.horario_inicio > CURRENT_TIMESTAMP AS sessao_disponivel
     FROM sessoes s
     JOIN salas sa ON sa.id = s.sala_id
     WHERE s.id = $1
@@ -115,13 +120,17 @@ const sessoesPorFilmeQuery = `
       s.sala_id,
       sa.nome AS sala_nome,
       TO_CHAR(s.dia, 'YYYY-MM-DD') AS dia,
-      TO_CHAR(s.horario_inicio, 'HH24:MI') AS horario_inicio
+      TO_CHAR(s.horario_inicio, 'HH24:MI') AS horario_inicio,
+      s.dia + s.horario_inicio > CURRENT_TIMESTAMP AS sessao_disponivel
     FROM sessoes s
     JOIN salas sa ON sa.id = s.sala_id
     JOIN filmes f ON f.id = s.filme_id
     WHERE s.filme_id = $1
-      AND s.dia + s.horario_inicio > CURRENT_TIMESTAMP
-    ORDER BY s.dia ASC, s.horario_inicio ASC, s.id ASC
+    ORDER BY
+      CASE WHEN s.dia + s.horario_inicio > CURRENT_TIMESTAMP THEN 0 ELSE 1 END,
+      CASE WHEN s.dia + s.horario_inicio > CURRENT_TIMESTAMP THEN s.dia + s.horario_inicio END ASC,
+      CASE WHEN s.dia + s.horario_inicio <= CURRENT_TIMESTAMP THEN s.dia + s.horario_inicio END DESC,
+      s.id ASC
   `;
 
 app.get('/filmes/:id/sessoes', async (req, res) => {
@@ -266,8 +275,7 @@ app.post('/reservar', async (req, res) => {
       `SELECT s.filme_id, s.sala_id,
               TO_CHAR(s.dia, 'YYYY-MM-DD') AS dia,
               TO_CHAR(s.horario_inicio, 'HH24:MI:SS') AS horario_inicio,
-              COALESCE(f.preco, $2) AS preco,
-              s.dia + s.horario_inicio > CURRENT_TIMESTAMP AS sessao_disponivel
+              COALESCE(f.preco, $2) AS preco
        FROM sessoes s
        JOIN filmes f ON f.id = s.filme_id
        WHERE s.id = $1`,
@@ -281,11 +289,6 @@ app.post('/reservar', async (req, res) => {
     }
 
     const sessao = scheduleResult.rows[0];
-    if (!sessao.sessao_disponivel) {
-      await client.query('ROLLBACK');
-      transactionStarted = false;
-      return res.status(409).json({ error: 'Esta sessão já foi encerrada.' });
-    }
     if (Number(sessao.sala_id) !== salaId) {
       await client.query('ROLLBACK');
       transactionStarted = false;

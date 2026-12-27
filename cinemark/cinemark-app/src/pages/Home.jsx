@@ -34,7 +34,7 @@ export default function Home() {
                   </Link>
                 ) : (
                   <button className="btn-comprar" type="button" disabled>
-                    Sem sessões futuras
+                    Sem sessões cadastradas
                   </button>
                 )}
               </div>
