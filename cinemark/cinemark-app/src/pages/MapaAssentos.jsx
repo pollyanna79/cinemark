@@ -1,19 +1,17 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import api from '../services/api';
-import { Armchair, CalendarDays, CreditCard } from 'lucide-react';
+import { Armchair, CreditCard } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { FaQrcode } from 'react-icons/fa';
 
 const CODIGO_PIX = 'PIX1234567890ABCDEF';
 const PRECO_INGRESSO = 20;
-const HORARIOS_AGENDAMENTO = ['10:00', '12:00', '14:00', '16:00', '18:00', '20:00'];
 
-function adicionarDias(data, dias) {
-  if (!data) return '';
-  const dataAjustada = new Date(`${data}T00:00:00Z`);
-  dataAjustada.setUTCDate(dataAjustada.getUTCDate() + dias);
-  return dataAjustada.toISOString().slice(0, 10);
+function formatarDataSessao(data) {
+  if (!data) return 'Data indisponível';
+  const [ano, mes, dia] = data.slice(0, 10).split('-');
+  return `${dia}/${mes}/${ano}`;
 }
 
 
@@ -24,28 +22,25 @@ export default function MapaAssentos() {
   const [cartaoNumero, setCartaoNumero] = useState('');
   const [cartaoData, setCartaoData] = useState('');
   const [cartaoCvc, setCartaoCvc] = useState('');
-  const dataAgendamentoRef = useRef(null);
   const [assentos, setAssentos] = useState([]);
   const [assentosCarregados, setAssentosCarregados] = useState(false);
   const [erroAssentos, setErroAssentos] = useState('');
   const [selectedSeats, setSelectedSeats] = useState([]);
   const [nome, setNome] = useState('');
   const [email, setEmail] = useState('');
-  const [dataAgendamento, setDataAgendamento] = useState('');
-  const [horarioAgendamento, setHorarioAgendamento] = useState('');
   const [meioPagamento, setMeioPagamento] = useState('cartão');
   const [mensagem, setMensagem] = useState('');
   const [erro, setErro] = useState('');
   const [loading, setLoading] = useState(false);
 
   const [sessao, setSessao] = useState(null);
+  const [sessoes, setSessoes] = useState([]);
+  const [filmeCarregadoId, setFilmeCarregadoId] = useState(null);
   const [salaNome, setSalaNome] = useState('');
   const [filmeTitulo, setFilmeTitulo] = useState('');
   const [sessaoError, setSessaoError] = useState('');
-  const dataEstreia = sessao?.data_estreia?.slice(0, 10) || '';
-  const dataMinimaAgendamento = adicionarDias(dataEstreia, 1);
-  const dataMaximaAgendamento = adicionarDias(dataEstreia, 31);
-
+  const sessoesCarregadas = filmeCarregadoId === id;
+  const precoIngresso = Number(sessao?.preco ?? PRECO_INGRESSO);
 
   const copiarTexto = (texto) => {
   navigator.clipboard.writeText(texto);
@@ -53,20 +48,59 @@ export default function MapaAssentos() {
 };
 
   useEffect(() => {
-    api.get(`/filmes/${id}/sessao`)
+    let ativo = true;
+    api.get(`/filmes/${id}/sessoes`)
       .then((res) => {
-        setSessao(res.data);
-        setSalaNome(res.data.sala_nome || `Sala ${res.data.sala_id}`);
-        setFilmeTitulo(res.data.filme_titulo || 'Filme');
+        if (!Array.isArray(res.data)) {
+          throw new Error('A resposta de sessões não é válida.');
+        }
+        if (!ativo) return;
+
+        setSessoes(res.data);
+        if (res.data.length === 0) {
+          setSessao(null);
+          setAssentos([]);
+          setAssentosCarregados(true);
+          setSelectedSeats([]);
+          setErroAssentos('');
+          setSessaoError('Não há sessões futuras cadastradas para este filme.');
+          return;
+        }
+
+        setSessao(res.data[0]);
+        setAssentos([]);
+        setAssentosCarregados(false);
+        setErroAssentos('');
+        setSelectedSeats([]);
+        setSalaNome(res.data[0].sala_nome || `Sala ${res.data[0].sala_id}`);
+        setFilmeTitulo(res.data[0].filme_titulo || 'Filme');
+        setSessaoError('');
       })
       .catch((err) => {
         console.error(err);
-        setSessaoError('Não foi possível carregar os dados da sessão.');
+        if (ativo) {
+          setSessao(null);
+          setSessoes([]);
+          setAssentos([]);
+          setAssentosCarregados(true);
+          setSelectedSeats([]);
+          setSalaNome('');
+          setFilmeTitulo('');
+          setSessaoError('Não foi possível carregar as sessões deste filme.');
+        }
+      })
+      .finally(() => {
+        if (ativo) setFilmeCarregadoId(id);
       });
+
+    return () => {
+      ativo = false;
+    };
   }, [id]);
 
   useEffect(() => {
     if (!sessao) return;
+
     let ativo = true;
 
     api.get(`/assentos/sala/${sessao.sala_id}?sessao_id=${sessao.sessao_id}`)
@@ -89,6 +123,19 @@ export default function MapaAssentos() {
       ativo = false;
     };
   }, [sessao]);
+
+  const handleSessionChange = (event) => {
+    const sessaoSelecionada = sessoes.find(
+      (item) => String(item.sessao_id) === event.target.value
+    );
+    if (!sessaoSelecionada) return;
+    setSessao(sessaoSelecionada);
+    setAssentos([]);
+    setAssentosCarregados(false);
+    setErroAssentos('');
+    setSelectedSeats([]);
+    setSalaNome(sessaoSelecionada.sala_nome || `Sala ${sessaoSelecionada.sala_id}`);
+  };
 
   const fileirasAgrupadas = assentos.reduce((acc, assento) => {
     const letra = assento.fileira;
@@ -153,20 +200,12 @@ const validarValidade = (validade) => {
     setErro('Informe seu email.');
     return;
   }
-  if (!dataAgendamento) {
-    setErro('Escolha o dia do agendamento.');
-    return;
-  }
-  if (!horarioAgendamento) {
-    setErro('Escolha o horário do agendamento.');
-    return;
-  }
   if (selectedSeats.length === 0) {
     setErro('Selecione pelo menos um assento no mapa antes de confirmar.');
     return;
   }
-  if (!dataEstreia) {
-    setErro('Não foi possível confirmar a data de estreia deste filme.');
+  if (!sessao) {
+    setErro('Selecione uma sessão disponível.');
     return;
   }
 
@@ -174,14 +213,6 @@ const validarValidade = (validade) => {
   if (nome.trim().length < 3) return setErro("Digite seu nome completo.");
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   if (!emailRegex.test(email.trim())) return setErro("Email inválido.");
-  if (
-    dataAgendamento < dataMinimaAgendamento ||
-    dataAgendamento > dataMaximaAgendamento ||
-    !HORARIOS_AGENDAMENTO.includes(horarioAgendamento)
-  ) {
-    return setErro('Escolha uma data válida após a estreia e um horário disponível entre 10h e 20h.');
-  }
-
   // 3. Validação Específica de Cartão
   if (meioPagamento === 'cartão') {
     // Verifica se todos os campos do cartão foram preenchidos
@@ -200,11 +231,6 @@ const validarValidade = (validade) => {
     if (validarCartao(cartaoNumero) === 'Outra') return setErro("Bandeira não suportada ou número inválido.");
   }
 
-  if (!sessao) {
-    setErro('Sessão não carregada ainda.');
-    return;
-  }
-
   setLoading(true);
 
   try {
@@ -215,14 +241,13 @@ const validarValidade = (validade) => {
       dados_pagamento: meioPagamento === 'cartão'
         ? cartaoNumero.replace(/\D/g, '').slice(-4)
         : CODIGO_PIX,
-      dia_agendamento: `${dataAgendamento}T${horarioAgendamento}:00`,
       sessao_id: sessao.sessao_id,
-      sala_id: sessao.sala_id, // Certifique-se que essa variável existe
+      sala_id: sessao.sala_id,
       assento_ids: selectedSeats,
     });
 
     // Limpeza após sucesso
-    setNome(''); setEmail(''); setDataAgendamento(''); setHorarioAgendamento('');
+    setNome(''); setEmail('');
     setCartaoNumero(''); setCartaoData(''); setCartaoCvc(''); setNomeNoCartao('');
     setMeioPagamento('cartão'); setSelectedSeats([]);
 
@@ -272,11 +297,13 @@ const validarValidade = (validade) => {
           </div>
         </div>
 
-        {sessaoError && <div className="alert alert-danger">{sessaoError}</div>}
+        {sessoesCarregadas && sessaoError && <div className="alert alert-danger">{sessaoError}</div>}
         {mensagem && <div className="alert alert-success">{mensagem}</div>}
 
         <div className="cinema-room">
-          {erroAssentos ? (
+          {!sessoesCarregadas ? (
+            <p>Carregando sessões...</p>
+          ) : erroAssentos ? (
             <p className="alert alert-danger" role="alert">{erroAssentos}</p>
           ) : !assentosCarregados ? (
             <p>Carregando assentos...</p>
@@ -298,7 +325,7 @@ const validarValidade = (validade) => {
                         onClick={() => handleSeatSelect(assento)}
                         title={
                           assento.status_visual === 'ocupado'
-                            ? 'Assento ocupado'
+                            ? 'Assento reservado'
                             : `Assento ${assento.fileira}${assento.numero}`
                         }
                       >
@@ -319,7 +346,7 @@ const validarValidade = (validade) => {
             <Armchair className="free" size={18} /> Livre
           </div>
           <div className="leg-item">
-            <Armchair className="occ" size={18} /> Ocupado
+            <Armchair className="occ" size={18} /> Reservado
           </div>
           <div className="leg-item">
             <Armchair className="selected" size={18} /> Selecionado
@@ -343,68 +370,30 @@ const validarValidade = (validade) => {
   </div>
 
   <fieldset className="schedule-panel">
-    <legend>Escolha quando quer assistir</legend>
-    {dataEstreia ? (
-      <>
-        <p>
-          Agendamentos disponíveis de {new Date(`${dataMinimaAgendamento}T00:00:00`).toLocaleDateString('pt-BR')}
-          {' '}a {new Date(`${dataMaximaAgendamento}T00:00:00`).toLocaleDateString('pt-BR')}.
-          Horários: das 10h às 20h, de duas em duas horas.
-        </p>
-        <div className="schedule-fields">
-          <label className="field-group">
-            <span>Dia</span>
-            <span className="schedule-date-control">
-              <input
-                ref={dataAgendamentoRef}
-                className="schedule-date-input"
-                type="date"
-                value={dataAgendamento}
-                min={dataMinimaAgendamento}
-                max={dataMaximaAgendamento}
-                onChange={(event) => setDataAgendamento(event.target.value)}
-                disabled={!dataEstreia}
-                required
-              />
-              <button
-                className="schedule-calendar-button"
-                type="button"
-                aria-label="Abrir calendário"
-                title="Abrir calendário"
-                disabled={!dataEstreia}
-                onClick={() => {
-                  const campoData = dataAgendamentoRef.current;
-                  if (typeof campoData?.showPicker === 'function') {
-                    campoData.showPicker();
-                  } else {
-                    campoData?.focus();
-                    campoData?.click();
-                  }
-                }}
-              >
-                <CalendarDays size={20} aria-hidden="true" />
-              </button>
-            </span>
-          </label>
-          <label className="field-group">
-            <span>Horário</span>
-            <select
-              value={horarioAgendamento}
-              onChange={(event) => setHorarioAgendamento(event.target.value)}
-              disabled={!dataEstreia}
-              required
-            >
-              <option value="">Selecione um horário</option>
-              {HORARIOS_AGENDAMENTO.map((horario) => (
-                <option key={horario} value={horario}>{horario}</option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </>
-    ) : (
-      <p>{sessaoError || 'Carregando a data de estreia do filme para liberar o calendário...'}</p>
-    )}
+    <legend>Escolha a sessão cadastrada</legend>
+    <label className="field-group">
+      <span>Sessão</span>
+      <select
+        value={sessao?.sessao_id || ''}
+        onChange={handleSessionChange}
+        disabled={!sessoesCarregadas || !sessoes.length}
+        required
+      >
+        {!sessoes.length && <option value="">Nenhuma sessão futura disponível</option>}
+        {sessoes.map((opcao) => (
+          <option key={opcao.sessao_id} value={opcao.sessao_id}>
+            {formatarDataSessao(opcao.dia)} às {opcao.horario_inicio} — {opcao.sala_nome}
+          </option>
+        ))}
+      </select>
+    </label>
+    <p>
+      {!sessoesCarregadas
+        ? 'Carregando sessões...'
+        : sessao
+          ? `Agendamento: ${formatarDataSessao(sessao.dia)} às ${sessao.horario_inicio}.`
+          : sessaoError || 'Não há sessão futura disponível.'}
+    </p>
   </fieldset>
 
   <fieldset className="payment-choice">
@@ -516,8 +505,8 @@ const validarValidade = (validade) => {
   <div className="field-group selected-summary">
     <strong>Assentos selecionados:</strong>
     <span>{selectedLabels.length > 0 ? selectedLabels.join(', ') : 'Nenhum assento selecionado'}</span>
-    <span>{selectedSeats.length} ingresso(s) × R$ {PRECO_INGRESSO.toFixed(2).replace('.', ',')}</span>
-    <strong>Total da compra: R$ {(selectedSeats.length * PRECO_INGRESSO).toFixed(2).replace('.', ',')}</strong>
+    <span>{selectedSeats.length} ingresso(s) × R$ {precoIngresso.toFixed(2).replace('.', ',')}</span>
+    <strong>Total da compra: R$ {(selectedSeats.length * precoIngresso).toFixed(2).replace('.', ',')}</strong>
   </div>
   
   {erro && <div className="alert alert-danger" role="alert">{erro}</div>}

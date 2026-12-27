@@ -28,9 +28,15 @@ export default function Home() {
 <p className="film-premiere">
   Estreia: {filme.estreia ? new Date(filme.estreia.substring(0, 10) + 'T00:00:00').toLocaleDateString('pt-BR') : 'Data indisponível'}
 </p>
-                <Link to={`/sessao/${filme.id}`} className="btn-comprar">
-                  Ingressos
-                </Link>
+                {filme.sessao_id ? (
+                  <Link to={`/sessao/${filme.id}`} className="btn-comprar">
+                    Ingressos
+                  </Link>
+                ) : (
+                  <button className="btn-comprar" type="button" disabled>
+                    Sem sessões futuras
+                  </button>
+                )}
               </div>
             </div>
           ))
