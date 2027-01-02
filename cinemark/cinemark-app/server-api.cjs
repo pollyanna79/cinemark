@@ -32,6 +32,46 @@ const addDaysToDate = (date, days) => {
   return result.toISOString().slice(0, 10);
 };
 
+const validarNomeCompleto = (nome) => {
+  const partes = nome
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/\s+/)
+    .filter(Boolean);
+  return partes.length >= 2 &&
+    partes.every((parte) => /^[A-Za-z]{2,}$/.test(parte));
+};
+
+const detectarBandeiraCartao = (numero) => {
+  const digits = numero.replace(/\D/g, '');
+  if (/^4\d{12}(\d{3})?(\d{3})?$/.test(digits) && [13, 16, 19].includes(digits.length)) return 'Visa';
+  const prefixoMastercard = Number(digits.slice(0, 4));
+  if ((/^5[1-5]\d{14}$/.test(digits)) ||
+      (digits.length === 16 && prefixoMastercard >= 2221 && prefixoMastercard <= 2720)) return 'Mastercard';
+  if (/^3[47]\d{13}$/.test(digits)) return 'American Express';
+  if (/^(6011|65|64[4-9]|622)/.test(digits) && digits.length >= 16 && digits.length <= 19) return 'Discover';
+  if (/^((?:4011|401178|401179|431274|438935|451416|457393|457631|457632|504175|5067|509|627780|636297|636368|650|6516|6550))/.test(digits)) return 'Elo';
+  return null;
+};
+
+const validarCartaoLuhn = (numero) => {
+  const digits = numero.replace(/\D/g, '');
+  if (!/^\d+$/.test(digits)) return false;
+  let soma = 0;
+  let dobro = false;
+  for (let index = digits.length - 1; index >= 0; index -= 1) {
+    let valor = Number(digits[index]);
+    if (dobro) {
+      valor *= 2;
+      if (valor > 9) valor -= 9;
+    }
+    soma += valor;
+    dobro = !dobro;
+  }
+  return soma % 10 === 0;
+};
+
 const ajustarDataEstreia = (dataEstreia, hoje) => {
   if (!dataEstreia) return null;
   return hoje > dataEstreia ? hoje : dataEstreia;
@@ -283,6 +323,9 @@ app.post('/reservar', async (req, res) => {
     email,
     meio_pagamento,
     dados_pagamento,
+    cartao_cvc,
+    nome_titular,
+    validade_cartao,
     dia_agendamento,
     sessao_id,
     sala_id,
@@ -306,6 +349,12 @@ app.post('/reservar', async (req, res) => {
     });
   }
 
+  if (!validarNomeCompleto(nomeCliente)) {
+    return res.status(400).json({
+      error: 'Informe seu nome completo válido, contendo nome e sobrenome.'
+    });
+  }
+
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailCliente)) {
     return res.status(400).json({ error: 'Informe um email válido.' });
   }
@@ -324,15 +373,53 @@ app.post('/reservar', async (req, res) => {
   const dadosPagamentoInformados = String(dados_pagamento || '').trim();
   const dadosPagamentoValor = meioPagamentoEscolhido === 'pix'
     ? dadosPagamentoInformados
-    : `****${dadosPagamentoInformados}`;
+    : `****${dadosPagamentoInformados.replace(/\D/g, '').slice(-4)}`;
 
-  if (
-    (meioPagamentoEscolhido === 'pix' && !dadosPagamentoInformados) ||
-    (meioPagamentoEscolhido === 'cartao' && !/^\d{4}$/.test(dadosPagamentoInformados))
-  ) {
+  if (meioPagamentoEscolhido === 'pix' && !dadosPagamentoInformados) {
     return res.status(400).json({
-      error: 'Informe o código Pix ou somente os quatro últimos dígitos do cartão.'
+      error: 'Informe o código Pix.'
     });
+  }
+
+  if (meioPagamentoEscolhido === 'cartao') {
+    const numeroCartao = dadosPagamentoInformados.replace(/\D/g, '');
+    const bandeira = detectarBandeiraCartao(numeroCartao);
+    const cvc = String(cartao_cvc || '').replace(/\D/g, '');
+    const validade = String(validade_cartao || '').trim();
+    const validadeRegex = /^(\d{2})\/(\d{2})$/;
+    const validadeMatch = validade.match(validadeRegex);
+    const titular = typeof nome_titular === 'string' ? nome_titular.trim() : '';
+
+    if (!bandeira || !validarCartaoLuhn(numeroCartao)) {
+      return res.status(400).json({
+        error: 'Número de cartão inválido ou bandeira não reconhecida.'
+      });
+    }
+
+    if (!validadeMatch) {
+      return res.status(400).json({ error: 'Informe a validade do cartão no formato MM/AA.' });
+    }
+
+    const mes = Number(validadeMatch[1]);
+    const ano = Number(`20${validadeMatch[2]}`);
+    const agora = new Date();
+    if (mes < 1 || mes > 12 || ano < agora.getFullYear() ||
+        (ano === agora.getFullYear() && mes < agora.getMonth() + 1)) {
+      return res.status(400).json({ error: 'Cartão vencido ou validade inválida.' });
+    }
+
+    const tamanhoCvc = bandeira === 'American Express' ? 4 : 3;
+    if (!new RegExp(`^\\d{${tamanhoCvc}}$`).test(cvc)) {
+      return res.status(400).json({ error: 'Código de segurança do cartão inválido.' });
+    }
+
+    const nomeNormalizado = nomeCliente.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const titularNormalizado = titular.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (!titular || nomeNormalizado !== titularNormalizado) {
+      return res.status(400).json({
+        error: 'O nome no cartão deve ser igual ao nome completo do titular.'
+      });
+    }
   }
 
   let client;
@@ -398,9 +485,10 @@ app.post('/reservar', async (req, res) => {
     }
 
     const occupiedResult = await client.query(
-      `SELECT i.assento_id
+      `SELECT i.assento_id, a.fileira, a.numero
        FROM ingressos i
        JOIN sessoes reservada ON reservada.id = i.sessao_id
+       JOIN assentos a ON a.id = i.assento_id
        WHERE reservada.filme_id = $1
          AND i.agenda = $2::timestamp
          AND i.assento_id = ANY($3::integer[])
@@ -411,8 +499,11 @@ app.post('/reservar', async (req, res) => {
     if (occupiedResult.rows.length > 0) {
       await client.query('ROLLBACK');
       transactionStarted = false;
+      const assentoOcupado = occupiedResult.rows[0];
+      const codigoAssento = `${assentoOcupado.fileira}${assentoOcupado.numero}`;
+      const [ano, mes, dia] = diaAgendamento.split('-');
       return res.status(409).json({
-        error: 'Um ou mais assentos já estão reservados para este filme, dia e horário.'
+        error: `Para o dia ${dia}/${mes}/${ano}, o assento ${codigoAssento} já está reservado. Troque o assento ou a data para prosseguir com a reserva.`
       });
     }
 

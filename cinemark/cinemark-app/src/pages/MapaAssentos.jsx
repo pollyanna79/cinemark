@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import api from '../services/api';
 import { Armchair, CreditCard } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { FaQrcode } from 'react-icons/fa';
+import { FaQrcode, FaCcVisa, FaCcMastercard, FaCcAmex, FaCcDiscover, FaCcDinersClub } from 'react-icons/fa';
 
 const CODIGO_PIX = 'PIX1234567890ABCDEF';
 const PRECO_INGRESSO = 20;
@@ -199,44 +199,62 @@ export default function MapaAssentos() {
   }, {});
 
   const handleSeatSelect = (assento) => {
-    if (assento.status_visual === 'ocupado') return;
+    if (assento.status_visual === 'ocupado') {
+      setErro(
+        `Para o dia ${formatarDataSessao(dataAgendamento)}, o assento ${assento.fileira}${assento.numero} já está reservado. Troque o assento ou a data para prosseguir com a reserva.`
+      );
+      return;
+    }
 
     setSelectedSeats((prev) =>
       prev.includes(assento.id)
         ? prev.filter((seatId) => seatId !== assento.id)
         : [...prev, assento.id]
     );
+    setErro('');
   };
 
-const validarCartao = (numero) => {
-  // Remove espaços ou traços caso o usuário digite
-  const apenasNumeros = numero.replace(/\D/g, '');
+const detectarBandeiraCartao = (numero) => {
+  const digits = numero.replace(/\D/g, '');
+  if (/^4\d{12}(\d{3})?(\d{3})?$/.test(digits) && [13, 16, 19].includes(digits.length)) return 'Visa';
+  const prefixoMastercard = Number(digits.slice(0, 4));
+  if ((/^5[1-5]\d{14}$/.test(digits)) ||
+      (digits.length === 16 && prefixoMastercard >= 2221 && prefixoMastercard <= 2720)) return 'Mastercard';
+  if (/^3[47]\d{13}$/.test(digits)) return 'American Express';
+  if (/^(6011|65|64[4-9]|622)/.test(digits) && digits.length >= 16 && digits.length <= 19) return 'Discover';
+  if (/^(401178|401179|431274|438935|451416|457393|457631|457632|504175|5067|509|627780|636297|636368|650|6516|6550)/.test(digits)) return 'Elo';
+  if (/^(30[0-5]|36|38|39)\d{11,12}$/.test(digits)) return 'Diners Club';
+  return null;
+};
 
-  // Valida o tamanho (15 para Amex, 16 para a maioria)
-  if (apenasNumeros.length < 15 || apenasNumeros.length > 16) {
-    return 'Tamanho inválido';
+const validarNumeroCartao = (numero) => {
+  const digits = numero.replace(/\D/g, '');
+  if (!/^\d+$/.test(digits) || digits.length < 13) return false;
+  let soma = 0;
+  let dobro = false;
+  for (let index = digits.length - 1; index >= 0; index -= 1) {
+    let valor = Number(digits[index]);
+    if (dobro) {
+      valor *= 2;
+      if (valor > 9) valor -= 9;
+    }
+    soma += valor;
+    dobro = !dobro;
   }
-
-  // Regex para identificar bandeiras
-  const visa = /^4[0-9]{12}(?:[0-9]{3})?$/;
-  const master = /^5[1-5][0-9]{14}$/;
-  const amex = /^3[47][0-9]{13}$/;
-
-  if (visa.test(apenasNumeros)) return 'Visa';
-  if (master.test(apenasNumeros)) return 'Mastercard';
-  if (amex.test(apenasNumeros)) return 'American Express';
-  
-  return 'Outra';
+  return soma % 10 === 0;
 };
 
 const validarValidade = (validade) => {
-  // Formato MM/AA
-  const [mes, ano] = validade.split('/').map(n => parseInt(n));
+  const match = /^(\d{2})\/(\d{2})$/.exec(validade);
+  if (!match) return false;
+  const mes = Number(match[1]);
+  const ano = Number(`20${match[2]}`);
   const dataAtual = new Date();
   const mesAtual = dataAtual.getMonth() + 1;
-  const anoAtual = parseInt(dataAtual.getFullYear().toString().slice(-2));
+  const anoAtual = dataAtual.getFullYear();
 
-  if (ano < anoAtual || (ano === anoAtual && mes <= mesAtual)) return false;
+  if (mes < 1 || mes > 12) return false;
+  if (ano < anoAtual || (ano === anoAtual && mes < mesAtual)) return false;
   return true;
 };
 
@@ -272,7 +290,11 @@ const validarValidade = (validade) => {
   }
 
   // 2. Validação de Formatos
-  if (nome.trim().length < 3) return setErro("Digite seu nome completo.");
+  const nomeNormalizado = nome.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const partesNome = nomeNormalizado.split(/\s+/).filter(Boolean);
+  if (partesNome.length < 2 || partesNome.some((parte) => !/^[A-Za-z]{2,}$/.test(parte))) {
+    return setErro("Digite seu nome completo, contendo nome e sobrenome.");
+  }
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   if (!emailRegex.test(email.trim())) return setErro("Email inválido.");
   // 3. Validação Específica de Cartão
@@ -282,6 +304,15 @@ const validarValidade = (validade) => {
       return setErro("Preencha todos os dados do cartão.");
     }
     
+    const bandeira = detectarBandeiraCartao(cartaoNumero);
+    if (!bandeira) return setErro("Bandeira não reconhecida.");
+    if (!validarNumeroCartao(cartaoNumero)) return setErro("Número do cartão inválido.");
+
+    const tamanhoCvc = bandeira === 'American Express' ? 4 : 3;
+    if (!new RegExp(`^\\d{${tamanhoCvc}}$`).test(cartaoCvc.replace(/\D/g, ''))) {
+      return setErro(`Código de segurança inválido. Use ${tamanhoCvc} dígitos.`);
+    }
+
     // Validações de lógica do cartão
     const nomeCliente = nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     const nomeCartao = nomeNoCartao.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -290,7 +321,6 @@ const validarValidade = (validade) => {
       return setErro("O nome no cartão deve ser igual ao nome do titular.");
     }
     if (!validarValidade(cartaoData)) return setErro("Cartão vencido ou vencimento inválido.");
-    if (validarCartao(cartaoNumero) === 'Outra') return setErro("Bandeira não suportada ou número inválido.");
   }
 
   setLoading(true);
@@ -301,8 +331,11 @@ const validarValidade = (validade) => {
       email: email.trim(),
       meio_pagamento: meioPagamento,
       dados_pagamento: meioPagamento === 'cartão'
-        ? cartaoNumero.replace(/\D/g, '').slice(-4)
+        ? cartaoNumero.replace(/\D/g, '')
         : CODIGO_PIX,
+      cartao_cvc: meioPagamento === 'cartão' ? cartaoCvc.replace(/\D/g, '') : undefined,
+      nome_titular: meioPagamento === 'cartão' ? nomeNoCartao.trim() : undefined,
+      validade_cartao: meioPagamento === 'cartão' ? cartaoData.trim() : undefined,
       dia_agendamento: dataAgendamento,
       sessao_id: sessao.sessao_id,
       sala_id: sessao.sala_id,
@@ -342,6 +375,16 @@ const validarValidade = (validade) => {
       return seat ? `${seat.fileira}${seat.numero}` : seatId;
     })
     .filter(Boolean);
+
+  const bandeiraCartao = detectarBandeiraCartao(cartaoNumero);
+
+  const formatarNumeroCartao = (valor) =>
+    valor.replace(/\D/g, '').slice(0, 19).replace(/(.{4})/g, '$1 ').trim();
+
+  const formatarValidade = (valor) => {
+    const digits = valor.replace(/\D/g, '').slice(0, 4);
+    return digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits;
+  };
    
 
   return (
@@ -384,7 +427,7 @@ const validarValidade = (validade) => {
                   {fileirasAgrupadas[letra].map((assento) => {
                     const isSelected = selectedSeats.includes(assento.id);
                     const assentoIndisponivel =
-                      assento.status_visual === 'ocupado' || janelaAgendamentoEsgotada(sessao);
+                      janelaAgendamentoEsgotada(sessao);
                     return (
                       <button
                         key={assento.id}
@@ -563,21 +606,36 @@ const validarValidade = (validade) => {
           </label>
           <label className="payment-field card-number-field">
             <span>Número do cartão</span>
-            <input
-              autoComplete="cc-number"
-              inputMode="numeric"
-              placeholder="0000 0000 0000 0000"
-              value={cartaoNumero}
-              onChange={(e) => setCartaoNumero(e.target.value)}
-            />
+            <div className="card-number-control">
+              <input
+                autoComplete="cc-number"
+                inputMode="numeric"
+                maxLength="23"
+                placeholder="0000 0000 0000 0000"
+                value={cartaoNumero}
+                onChange={(e) => setCartaoNumero(formatarNumeroCartao(e.target.value))}
+              />
+              {bandeiraCartao && (
+                <span className={`card-brand brand-${bandeiraCartao.toLowerCase().replace(/\s/g, '-')}`} aria-label={`Bandeira ${bandeiraCartao}`}>
+                  {bandeiraCartao === 'Visa' && <FaCcVisa />}
+                  {bandeiraCartao === 'Mastercard' && <FaCcMastercard />}
+                  {bandeiraCartao === 'American Express' && <FaCcAmex />}
+                  {bandeiraCartao === 'Discover' && <FaCcDiscover />}
+                  {bandeiraCartao === 'Diners Club' && <FaCcDinersClub />}
+                  {bandeiraCartao === 'Elo' && <span className="elo-brand">elo</span>}
+                </span>
+              )}
+            </div>
           </label>
           <label className="payment-field">
             <span>Validade</span>
             <input
               autoComplete="cc-exp"
+              inputMode="numeric"
+              maxLength="5"
               placeholder="MM/AA"
               value={cartaoData}
-              onChange={(e) => setCartaoData(e.target.value)}
+              onChange={(e) => setCartaoData(formatarValidade(e.target.value))}
             />
           </label>
           <label className="payment-field">
@@ -585,9 +643,10 @@ const validarValidade = (validade) => {
             <input
               autoComplete="cc-csc"
               inputMode="numeric"
+              maxLength={bandeiraCartao === 'American Express' ? 4 : 3}
               placeholder="CVC"
               value={cartaoCvc}
-              onChange={(e) => setCartaoCvc(e.target.value)}
+              onChange={(e) => setCartaoCvc(e.target.value.replace(/\D/g, '').slice(0, bandeiraCartao === 'American Express' ? 4 : 3))}
             />
           </label>
         </div>
@@ -609,7 +668,7 @@ const validarValidade = (validade) => {
   <button
     className="btn-submit"
     type="submit"
-    disabled={loading || !sessao || !dataAgendamento || janelaAgendamentoEsgotada(sessao)}
+    disabled={loading || !sessao || !dataAgendamento || selectedSeats.length === 0 || janelaAgendamentoEsgotada(sessao)}
   >
     {loading ? 'Enviando reserva...' : 'Confirmar reserva'}
   </button>

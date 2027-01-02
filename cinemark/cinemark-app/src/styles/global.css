@@ -948,6 +948,61 @@ input {
   grid-column: 1 / -1;
 }
 
+.card-number-control {
+  position: relative;
+  min-width: 0;
+}
+
+.card-number-control input {
+  padding-right: 5.2rem;
+}
+
+.card-brand {
+  position: absolute;
+  right: 0.75rem;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  min-width: 3.5rem;
+  height: 2rem;
+  transform: translateY(-50%);
+  color: #f8fafc;
+  font-size: 2rem;
+  pointer-events: none;
+}
+
+.brand-visa {
+  color: #60a5fa;
+}
+
+.brand-mastercard {
+  color: #fb923c;
+}
+
+.brand-american-express {
+  color: #38bdf8;
+}
+
+.brand-discover,
+.brand-diners-club {
+  color: #fdba74;
+}
+
+.elo-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.2rem;
+  height: 1.7rem;
+  border-radius: 0.45rem;
+  background: linear-gradient(135deg, #ffcb05, #ff3f7f);
+  color: #111827;
+  font-size: 0.95rem;
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  text-transform: lowercase;
+}
+
 .payment-field input,
 .pix-code input {
   width: 100%;
