@@ -55,21 +55,9 @@ const detectarBandeiraCartao = (numero) => {
   return null;
 };
 
-const validarCartaoLuhn = (numero) => {
+const validarFormatoCartao = (numero) => {
   const digits = numero.replace(/\D/g, '');
-  if (!/^\d+$/.test(digits)) return false;
-  let soma = 0;
-  let dobro = false;
-  for (let index = digits.length - 1; index >= 0; index -= 1) {
-    let valor = Number(digits[index]);
-    if (dobro) {
-      valor *= 2;
-      if (valor > 9) valor -= 9;
-    }
-    soma += valor;
-    dobro = !dobro;
-  }
-  return soma % 10 === 0;
+  return /^\d+$/.test(digits) && digits.length >= 13 && digits.length <= 19;
 };
 
 const ajustarDataEstreia = (dataEstreia, hoje) => {
@@ -390,7 +378,7 @@ app.post('/reservar', async (req, res) => {
     const validadeMatch = validade.match(validadeRegex);
     const titular = typeof nome_titular === 'string' ? nome_titular.trim() : '';
 
-    if (!bandeira || !validarCartaoLuhn(numeroCartao)) {
+    if (!bandeira || !validarFormatoCartao(numeroCartao)) {
       return res.status(400).json({
         error: 'Número de cartão inválido ou bandeira não reconhecida.'
       });

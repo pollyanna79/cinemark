@@ -229,19 +229,7 @@ const detectarBandeiraCartao = (numero) => {
 
 const validarNumeroCartao = (numero) => {
   const digits = numero.replace(/\D/g, '');
-  if (!/^\d+$/.test(digits) || digits.length < 13) return false;
-  let soma = 0;
-  let dobro = false;
-  for (let index = digits.length - 1; index >= 0; index -= 1) {
-    let valor = Number(digits[index]);
-    if (dobro) {
-      valor *= 2;
-      if (valor > 9) valor -= 9;
-    }
-    soma += valor;
-    dobro = !dobro;
-  }
-  return soma % 10 === 0;
+  return /^\d+$/.test(digits) && digits.length >= 13 && digits.length <= 19;
 };
 
 const validarValidade = (validade) => {
