@@ -32,19 +32,25 @@ const addDaysToDate = (date, days) => {
   return result.toISOString().slice(0, 10);
 };
 
+const ajustarDataEstreia = (dataEstreia, hoje) => {
+  if (!dataEstreia) return null;
+  return hoje > dataEstreia ? hoje : dataEstreia;
+};
+
 const validarJanelaAgendamento = (diaAgendamento, dataEstreia, hoje, verificarExpiracao = true) => {
   if (!dataEstreia) {
     return { status: 400, message: 'A data de estreia deste filme não está cadastrada.' };
   }
 
-  const ultimoDia = addDaysToDate(dataEstreia, 30);
+  const estreiaEfetiva = ajustarDataEstreia(dataEstreia, hoje);
+  const ultimoDia = addDaysToDate(estreiaEfetiva, 20);
   if ((verificarExpiracao && hoje > ultimoDia) || diaAgendamento > ultimoDia) {
     return { status: 410, message: 'Data de estreia esgotada.' };
   }
-  if (diaAgendamento < dataEstreia) {
+  if (diaAgendamento < estreiaEfetiva) {
     return {
       status: 400,
-      message: `Escolha uma data entre ${dataEstreia} e ${ultimoDia}.`
+      message: `Escolha uma data entre ${estreiaEfetiva} e ${ultimoDia}.`
     };
   }
   return null;
@@ -82,7 +88,10 @@ app.get('/filmes', async (req, res) => {
       f.categoria,
       f.capa_url,
       COALESCE(f.preco, ${PRECO_INGRESSO}) AS preco,
-      f.estreia,
+      CASE
+        WHEN f.estreia::date < CURRENT_DATE THEN CURRENT_DATE
+        ELSE f.estreia::date
+      END AS estreia,
       s.id AS sessao_id,
       s.sala_id,
       sa.nome AS sala_nome,
@@ -146,9 +155,12 @@ const sessoesPorFilmeQuery = `
       s.id AS sessao_id,
       s.filme_id,
       f.titulo AS filme_titulo,
-      TO_CHAR(f.estreia, 'YYYY-MM-DD') AS data_estreia,
+      TO_CHAR(CASE WHEN f.estreia::date < CURRENT_DATE THEN CURRENT_DATE ELSE f.estreia::date END, 'YYYY-MM-DD') AS data_estreia,
       TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD') AS data_hoje,
-      TO_CHAR(f.estreia + 30, 'YYYY-MM-DD') AS data_maxima_agendamento,
+      TO_CHAR(
+        CASE WHEN f.estreia::date < CURRENT_DATE THEN CURRENT_DATE ELSE f.estreia::date END + 20,
+        'YYYY-MM-DD'
+      ) AS data_maxima_agendamento,
       COALESCE(f.preco, ${PRECO_INGRESSO}) AS preco,
       s.sala_id,
       sa.nome AS sala_nome,
@@ -228,7 +240,7 @@ app.get('/assentos/sala/:id', async (req, res) => {
   try {
     const sessionResult = await db.query(
       `SELECT s.sala_id,
-              TO_CHAR(f.estreia, 'YYYY-MM-DD') AS data_estreia,
+              TO_CHAR(CASE WHEN f.estreia::date < CURRENT_DATE THEN CURRENT_DATE ELSE f.estreia::date END, 'YYYY-MM-DD') AS data_estreia,
               TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD') AS data_hoje
        FROM sessoes s
        JOIN filmes f ON f.id = s.filme_id
@@ -334,7 +346,7 @@ app.post('/reservar', async (req, res) => {
       `SELECT s.filme_id, s.sala_id,
               TO_CHAR(s.dia, 'YYYY-MM-DD') AS dia,
               TO_CHAR(s.horario_inicio, 'HH24:MI:SS') AS horario_inicio,
-              TO_CHAR(f.estreia, 'YYYY-MM-DD') AS data_estreia,
+              TO_CHAR(CASE WHEN f.estreia::date < CURRENT_DATE THEN CURRENT_DATE ELSE f.estreia::date END, 'YYYY-MM-DD') AS data_estreia,
               TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD') AS data_hoje,
               COALESCE(f.preco, $2) AS preco
        FROM sessoes s
